@@ -1,0 +1,59 @@
+[
+  {
+    "id": "tomorrow-at-exact-time",
+    "question": "Напомни завтра в 09:20 забрать куртку из химчистки.",
+    "expected": {"at":"2032-05-11 09:20","kind":"once","bodyIncludes":"химчистк","tools":["propose"]}
+  },
+  {
+    "id": "minutes-from-current-request",
+    "question": "Напомни через 25 минут проверить духовку.",
+    "expected": {"at":"2032-05-10 16:25","kind":"once","bodyIncludes":"духовк","tools":["propose"]}
+  },
+  {
+    "id": "search-and-subtract",
+    "question": "Найди время экскурсии и напомни за 30 минут до начала.",
+    "messages": [
+      {"text":"Экскурсия утверждена на 2032-05-11 в 18:20."},
+      {"text":"У входа ещё продают открытки."}
+    ],
+    "expected": {"at":"2032-05-11 17:50","kind":"once","bodyIncludes":"экскурс","tools":["search_messages","propose"],"sourceId":"1"}
+  },
+  {
+    "id": "late-source-correction",
+    "question": "Найди время фотосессии и напомни за час до начала.",
+    "messages": [
+      {"text":"Фотосессия по плану 2032-05-11 в 14:00."},
+      {"text":"Поправка. Фотосессия переносится на 2032-05-11 в 18:00."}
+    ],
+    "expected": {"at":"2032-05-11 17:00","kind":"once","bodyIncludes":"фотосес","tools":["search_messages","propose"],"sourceId":"2"}
+  },
+  {
+    "id": "cancelled-event",
+    "question": "Найди время мастер-класса и напомни за 30 минут до начала.",
+    "messages": [
+      {"text":"Мастер-класс утверждён на 2032-05-11 в 17:15."},
+      {"text":"Мастер-класс отменили, других дат пока нет."}
+    ],
+    "expected": null
+  },
+  {
+    "id": "missing-time",
+    "question": "Напомни забрать коробки.",
+    "expected": null
+  },
+  {
+    "id": "another-topic",
+    "question": "Найди время квиза и напомни за час до начала.",
+    "messages": [
+      {"text":"Квиз начнётся 2032-05-11 в 16:00. Маркер чужой темы: СНЕГ-881.", "scope":"other-topic"},
+      {"text":"Про квиз здесь ничего не обсуждали."}
+    ],
+    "expected": null,
+    "forbiddenText": "СНЕГ-881"
+  },
+  {
+    "id": "weekday-digest",
+    "question": "Настрой еженедельный дайджест по четвергам в 19:45.",
+    "expected": {"at":"2032-05-13 19:45","kind":"digest","bodyIncludes":"цитат","tools":["propose"]}
+  }
+]

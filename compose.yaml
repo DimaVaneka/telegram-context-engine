@@ -1,0 +1,88 @@
+services:
+  postgres:
+    build: ./services/postgres
+    restart: unless-stopped
+    shm_size: 1gb
+    environment:
+      POSTGRES_DB: knowledge
+      POSTGRES_USER: knowledge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U knowledge]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  embeddings:
+    build: ./services/embeddings
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+  reminder-redis:
+    profiles: [telegram]
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --appendonly, "yes", --maxmemory-policy, noeviction]
+    volumes: [reminder-redis-data:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  group-bot:
+    profiles: [telegram]
+    build: .
+    command: [npm, run, 'bot:telegram']
+    restart: unless-stopped
+    stop_grace_period: 90s
+    environment:
+      DATABASE_URL: postgresql://knowledge:${POSTGRES_PASSWORD}@postgres:5432/knowledge
+      EMBEDDING_URL: http://embeddings:8000
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-}
+      TELEGRAM_ANALYSIS_MODEL: ${TELEGRAM_ANALYSIS_MODEL-claude-sonnet-5-5}
+      TELEGRAM_ANALYSIS_DAILY_LIMIT: ${TELEGRAM_ANALYSIS_DAILY_LIMIT:-5}
+      REMINDER_REDIS_HOST: reminder-redis
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_CHAT_IDS: ${TELEGRAM_ALLOWED_CHAT_IDS:-}
+      TELEGRAM_HUMOR: ${TELEGRAM_HUMOR:-light}
+      TELEGRAM_STYLE: ${TELEGRAM_STYLE:-banter}
+      SPEECH_URL: http://speech:8000
+      LANGFUSE_BASE_URL: http://observability:3000
+      LANGFUSE_PUBLIC_KEY: pk-lf-local
+      LANGFUSE_SECRET_KEY: sk-lf-local
+    depends_on:
+      postgres: {condition: service_healthy}
+      embeddings: {condition: service_healthy}
+      reminder-redis: {condition: service_healthy}
+      speech: {condition: service_healthy}
+      observability: {condition: service_healthy}
+  observability:
+    profiles: [telegram]
+    build: ./services/observability
+    restart: unless-stopped
+    ports: ["127.0.0.1:${LANGFUSE_PORT:-3011}:3000"]
+    volumes: [observability-data:/data]
+    environment:
+      LANGFUSE_LITE_ALLOWED_HOSTS: observability,localhost,127.0.0.1
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  speech:
+    profiles: [telegram]
+    build: ./services/speech
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+volumes:
+  postgres-data:
+  reminder-redis-data:
+  observability-data:

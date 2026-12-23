@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: ${QUALITY_POSTGRES_IMAGE:-telegram-context-engine-quality-postgres:local}
+    build: ./services/postgres
+    environment:
+      POSTGRES_DB: quality
+      POSTGRES_USER: quality
+      POSTGRES_PASSWORD: local-quality-only
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, quality, -d, quality]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  embeddings:
+    image: ${QUALITY_EMBEDDINGS_IMAGE:-telegram-context-engine-quality-embeddings:local}
+    build: ./services/embeddings
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 30
+  tests:
+    build: .
+    environment:
+      CHAT_TEST_DATABASE_URL: postgresql://quality:local-quality-only@postgres:5432/quality
+      VECTOR_TEST_DATABASE_URL: postgresql://quality:local-quality-only@postgres:5432/quality
+      REMINDER_REDIS_HOST: redis
+      EMBEDDING_URL: http://embeddings:8000
+    command: [sh, -ec, "npm run check && npm test && npm run eval:release && npm run eval:lore -- --report /tmp/lore-context.json"]
+networks:
+  default:
+    internal: true
