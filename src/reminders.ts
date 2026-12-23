@@ -9,13 +9,17 @@ export type Reminder={id:string;group_id:string;thread_id:string;kind:Draft['kin
 const ownerKeys=(o:Owner)=>[o.bot,o.group,o.thread,o.user];
 const owned='bot_id=$1 AND group_id=$2 AND thread_id=$3 AND user_id=$4';
 const valid="created_at>now()-interval '15 minutes' AND due_at>now()";
-const minskOffset=3*60*60*1000;
+const botOffsetMs=3*60*60*1000;
 const dayMs=24*60*60*1000;
 const weekdays=['воскресенье','понедельник','вторник','среда','четверг','пятница','суббота'];
 export const digestBody='Три забавные цитаты из сообщений за неделю. Каждые 7 дней до отмены.';
 
-export function minsk(date:Date){
-  return new Date(date.getTime()+minskOffset).toISOString().slice(0,16).replace('T',' ');
+export function formatBotTime(date:Date){
+  return new Date(date.getTime()+botOffsetMs).toISOString().slice(0,16).replace('T',' ');
+}
+
+export function botDayStart(now:number){
+  return Math.floor((now+botOffsetMs)/dayMs)*dayMs-botOffsetMs;
 }
 
 export function nextDigestAt(args:string,now:number):Date|undefined{
@@ -24,14 +28,14 @@ export function nextDigestAt(args:string,now:number):Date|undefined{
   const [,day,hour,minute]=parsed;
   const weekday=weekdays.indexOf(day.replace(/^(сред|пятниц|суббот)у$/u,'$1а'));
   if(weekday<0)return;
-  const local=new Date(now+minskOffset);
+  const local=new Date(now+botOffsetMs);
   const daysUntil=(weekday-local.getUTCDay()+7)%7;
   local.setUTCDate(local.getUTCDate()+daysUntil);
-  const candidate=local.setUTCHours(Number(hour),Number(minute),0,0)-minskOffset;
+  const candidate=local.setUTCHours(Number(hour),Number(minute),0,0)-botOffsetMs;
   return new Date(candidate>now?candidate:candidate+7*dayMs);
 }
 export function describe(r:Reminder){
-  return (r.kind==='digest'?'Еженедельный дайджест с ':'Напоминание на ')+minsk(r.due_at)+' (Минск)\n'+r.body;
+  return (r.kind==='digest'?'Еженедельный дайджест с ':'Напоминание на ')+formatBotTime(r.due_at)+' (UTC+3)\n'+r.body;
 }
 export function preview(r:Reminder){
   return 'Отправить в эту группу?\n'+describe(r)+'\n\nПодтвердить в течение 15 минут и до отправки\n/confirm '+r.id+'\nОтменить\n/cancel '+r.id;

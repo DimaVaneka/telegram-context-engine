@@ -1,35 +1,34 @@
-# Напоминания и инструменты Telegram-ассистента
+# Reminders and Telegram agent tools
 
-| Запрос в разрешённой Telegram-группе | Результат |
-|---|---|
-| `/remind завтра в 19:00 про покер` | Черновик разового напоминания |
-| `@YourBotUsername Найди время игры в покер, проверь погоду и напомни за два часа до игры` | Поиск в истории, прогноз и черновик со ссылкой на номер реплики |
-| `/weather Минск завтра` | Прогноз на указанную дату |
-| `@YourBotUsername Сравни активность Иры и Паши за полгода` | Число сохранённых сообщений каждого участника |
-| `/digest воскресенье 20:00` | Черновик еженедельной подборки до трёх цитат |
-| `/reminders` | Задачи автора и недавние сбои отправки в текущей теме |
-| `/confirm КОД` и `/cancel КОД` | Подтверждение и отмена автором задачи |
+The examples use the bot's Russian command syntax.
 
-Часовой пояс — Минск. Черновик можно подтвердить в течение 15 минут и до времени отправки. Возможны до десяти активных задач на человека в теме и один дайджест на тему. В обычной группе дайджест один на группу. Начавшуюся отправку отменить невозможно.
+| Request in an allowed Telegram group | Result |
+| --- | --- |
+| `/remind завтра в 19:00 про покер` | Draft a one-time reminder for tomorrow at 19:00. |
+| `@YourBotUsername Найди время игры в покер, проверь погоду в Осло и напомни за два часа до игры` | Find the game in the archive, check the weather in Oslo, and draft a reminder with a source message. |
+| `/weather Осло завтра` | Look up tomorrow's forecast for Oslo. |
+| `@YourBotUsername Сравни активность Иры и Паши за полгода` | Count each participant's saved messages over the requested period. |
+| `/digest воскресенье 20:00` | Draft a weekly digest with up to three quotes. |
+| `/reminders` | List the requester's tasks and recent delivery failures in the current topic. |
+| `/confirm CODE` and `/cancel CODE` | Confirm or cancel a task as its author. |
 
-Команда `/digest` выбирает ближайшее будущее время по указанному дню недели. Если сегодня понедельник и 17:30 уже наступило, `/digest понедельник 17:30` предложит следующий понедельник. Создание черновика не требует вызова модели. Claude используется для отбора цитат при подготовке выпуска.
+Scheduling uses UTC+3. Confirm a draft within 15 minutes and before its scheduled time. Each person can have up to ten active tasks per topic, and each topic can have one digest. A group without topics can have one digest. Cancellation is available until delivery starts.
 
-## Как это работает
+`/digest` picks the next future occurrence of the specified weekday and time. For example, `/digest понедельник 17:30` picks the following Monday if Monday at 17:30 has already passed. Drafting a digest runs locally. Claude selects quotes when an edition is due.
 
-1. Бот даёт Claude инструменты чтения и подготовки черновика, подходящие запросу. До четырёх шагов. Параметры каждого вызова проверяет Zod. Поиск ограничен текущей группой и темой форума. Для напоминания за некоторое время до найденной встречи модель предлагает её время начала, сервер проверяет время в процитированной реплике и вычисляет момент отправки. При явном переносе используется последняя связанная поправка. Если встречу отменили или указано противоречивое время, бот показывает цитату и не создаёт черновик.
-2. Черновик сохраняется в PostgreSQL и получает код. Сервер сопоставляет подтверждение с ботом, группой, темой и автором. Конкретную дату, время и текст показывает бот перед подтверждением. Поиск видит выборку текста. Если дата неоднозначна, укажите её явно в запросе.
-3. BullMQ хранит отложенную задачу в Redis. В Redis попадают только ID записи и время запуска. Сверка каждые пять секунд восстанавливает задачи из PostgreSQL и ставит в очередь задачи на ближайшие сутки. Redis использует отдельный том с AOF.
-4. Перед отправкой воркер атомарно забирает подтверждённую запись в PostgreSQL. Это защищает от дубликатов, когда одна задача попадает в очередь несколько раз. Сбой до отправки или ответ Telegram 429 допускают ограниченные повторы. При неизвестном результате воркер фиксирует статус «Доставка не подтверждена». Если бот был выключен больше часа после срока разового напоминания, запись истекает.
-5. После успешного дайджеста следующая дата сдвигается на семь дней. Подборка берётся из доступных недавних сообщений за неделю. Модель выбирает ID реплик, сервер цитирует исходный текст. При окончательном сбое доставки проверьте `/reminders`. У внешнего прогноза есть окно семь дней. Агент получает его в момент запроса. Для выбора города и прогноза используется Open-Meteo. [Документация Open-Meteo](https://open-meteo.com/en/docs)
+## How it works
 
-## Запуск и проверка
+1. The bot gives Claude tools for reading and drafting that match the request. The workflow allows up to four steps and validates each tool call with Zod. Search is scoped to the current group and forum topic. For a reminder before a meeting, the model proposes the start time, the bot verifies it against the cited message, and the server computes the delivery time. An explicit reschedule takes precedence. A cancellation or conflicting time produces a clarification with the relevant evidence.
+2. PostgreSQL stores the draft and issues a confirmation code. Confirmation checks the bot, group, topic, and requester. The preview shows the exact date, time, and message. A date that remains ambiguous can be specified explicitly in the request.
+3. BullMQ schedules the task in Redis with its ID and execution time. A reconciliation loop runs every five seconds and restores upcoming jobs from PostgreSQL for the next 24 hours. Redis persists its queue in a dedicated AOF volume.
+4. Before sending, the worker atomically claims the confirmed record in PostgreSQL. This prevents duplicate delivery when a job is queued more than once. A failure before sending or a Telegram HTTP 429 allows a limited retry. An ambiguous outcome is stored as unconfirmed delivery. A one-time reminder expires after it is overdue by an hour.
+5. A delivered digest is rescheduled seven days later. Claude selects message IDs from a recent sample, and the server quotes the original messages. Check `/reminders` for terminal delivery failures. Forecasts require a city in the request and cover the next seven days. [Open-Meteo documentation](https://open-meteo.com/en/docs)
+
+## Deployment and verification
 
 ```bash
 docker compose --profile telegram up -d --build --wait group-bot
-```
-
-Автотесты проверяют выбор инструментов, ограничения доступа, проверку источников и расчёт времени. Интеграционный тест включает настоящие PostgreSQL и BullMQ, проверяет отложенную отправку после перезапуска, отмену и обработку неопределённой доставки через заглушку Telegram. Для его запуска нужны `CHAT_TEST_DATABASE_URL` и `REMINDER_REDIS_HOST` внутри сети Compose.
-
-```bash
 npm run check:release
 ```
+
+The tests cover tool selection, access controls, evidence validation, and scheduling. Integration tests use PostgreSQL and BullMQ with a Telegram stub to verify recovery after restart, cancellation, and ambiguous delivery.

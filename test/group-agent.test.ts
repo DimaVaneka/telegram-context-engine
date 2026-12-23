@@ -2,7 +2,7 @@ import {test,type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {groupAgent,parseDue} from '../src/group-agent.js';
 import {MemoryStore} from '../src/store.js';
-import {minsk,type Draft} from '../src/reminders.js';
+import {formatBotTime,type Draft} from '../src/reminders.js';
 
 function setup(t:TestContext,respond:(body:any)=>{name:string;input:unknown}){
   const key=process.env.ANTHROPIC_API_KEY,model=process.env.ANTHROPIC_MODEL;
@@ -12,12 +12,12 @@ function setup(t:TestContext,respond:(body:any)=>{name:string;input:unknown}){
     if(model===undefined)delete process.env.ANTHROPIC_MODEL;else process.env.ANTHROPIC_MODEL=model;
   });
   const calls:string[]=[],drafts:Draft[]=[],store=new MemoryStore(),now=Date.now();
-  const tomorrow=minsk(new Date(now+86400000)).slice(0,10);
+  const tomorrow=formatBotTime(new Date(now+86400000)).slice(0,10);
   t.mock.method(globalThis,'fetch',async(url:string|URL,init:RequestInit)=>{
     const hostname=new URL(url).hostname;
     if(hostname==='geocoding-api.open-meteo.com'){
-      assert.equal(new URL(url).searchParams.get('name'),'Минск');
-      return Response.json({results:[{name:'Минск',country:'Беларусь',latitude:53,longitude:27}]});
+      assert.equal(new URL(url).searchParams.get('name'),'Осло');
+      return Response.json({results:[{name:'Осло',country:'Норвегия',latitude:59.91,longitude:10.75}]});
     }
     if(hostname==='api.open-meteo.com')return Response.json({daily:{time:[tomorrow],temperature_2m_min:[2],temperature_2m_max:[5],precipitation_probability_max:[20]}});
     assert.equal(hostname,'api.anthropic.com');
@@ -55,17 +55,17 @@ test('agent uses scoped evidence and weather, then creates an unconfirmed draft 
       assert.match(last,/19:00/);
       assert.doesNotMatch(last,/Чужой секрет|Другая встреча/);
       assert.deepEqual(names,['forecast','clarify']);
-      return {name:'forecast',input:{city:'Минск',date:f.tomorrow}};
+      return {name:'forecast',input:{city:'Осло',date:f.tomorrow}};
     }
     assert.deepEqual(names,['propose','clarify']);
     assert.match(last,/20%/);
     return {name:'propose',input:{at:f.tomorrow+' 19:00',text:'Покер',sourceIds:['8']}};
   });
   await f.seed();
-  const result=await groupAgent({...f.options,question:'Вспомни, когда играем в покер, проверь погоду и напомни за два часа до игры'});
+  const result=await groupAgent({...f.options,question:'Вспомни, когда играем в покер, проверь погоду в Осло и напомни за два часа до игры'});
   assert.deepEqual(f.calls,['search_messages','forecast','propose']);
   assert.equal(f.drafts.length,1);
-  assert.equal(minsk(f.drafts[0].due),f.tomorrow+' 17:00');
+  assert.equal(formatBotTime(f.drafts[0].due),f.tomorrow+' 17:00');
   assert.match(result.answer,/20%/);
   assert.match(result.answer,/#8 /);
   assert.match(result.answer,/\/confirm 1234567890/);
@@ -78,15 +78,22 @@ test('agent rejects tools outside the allowed set and uses the confirmed start f
     return {name:'propose',input:{at:f.tomorrow+' 18:00',text:'Покер',sourceIds:['8']}};
   });
   await f.seed();
-  assert.match((await groupAgent({...f.options,question:'Погода в Минске завтра'})).answer,/параметры/);
+  assert.match((await groupAgent({...f.options,question:'Погода в Осло завтра'})).answer,/параметры/);
   assert.equal(f.drafts.length,0);
   const result=await groupAgent({...f.options,question:'Найди время покера и напомни за час до игры'});
   assert.match(result.answer,/\/confirm 1234567890/);
   assert.equal(f.drafts.length,1);
-  assert.equal(minsk(f.drafts[0].due),f.tomorrow+' 18:00');
+  assert.equal(formatBotTime(f.drafts[0].due),f.tomorrow+' 18:00');
 });
 
-test('date bounds use Minsk time and reject invalid calendar dates',()=>{
+test('forecast requests without a city ask for clarification',async t=>{
+  const f=setup(t,()=>({name:'forecast',input:{city:'Осло',date:f.tomorrow}}));
+  const result=await groupAgent({...f.options,question:'Какая погода завтра?'});
+  assert.match(result.answer,/Укажи город/);
+  assert.equal(f.drafts.length,0);
+});
+
+test('date bounds use UTC+3 and reject invalid calendar dates',()=>{
   const now=Date.parse('2026-03-16T20:50:00Z');
   assert.equal(parseDue('2026-03-17 01:00',now)?.toISOString(),'2026-03-16T22:00:00.000Z');
   assert.equal(parseDue('+30',now)?.toISOString(),'2026-03-16T21:20:00.000Z');
@@ -113,7 +120,7 @@ test('reminder uses the later confirmed time even if Claude proposes the old one
   await eventHistory(f,'Поправка. Покер перенесли с 19:00 на 20:30.');
   const result=await groupAgent({...f.options,question:'Найди время покера и напомни за час до игры'});
   assert.equal(f.drafts.length,1);
-  assert.equal(minsk(f.drafts[0].due),f.tomorrow+' 19:30');
+  assert.equal(formatBotTime(f.drafts[0].due),f.tomorrow+' 19:30');
   assert.match(result.answer,/#6/);
   assert.match(result.answer,/Напоминание на .* 19:30/);
 });

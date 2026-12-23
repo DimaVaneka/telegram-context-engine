@@ -7,7 +7,7 @@ import {groupAgent} from './group-agent.js';
 import {MemoryStore,PostgresStore} from './store.js';
 import {summaryCases,prepareCase,scoreSummary,type SummaryCase} from './summary-evaluation.js';
 import {generateSummary,summaryVersion,type Decision} from './summary.js';
-import {minsk,type Draft} from './reminders.js';
+import {formatBotTime,type Draft} from './reminders.js';
 import {summarizeUsage,type UsageEvent} from './usage.js';
 import {stopTracing} from './observability.js';
 
@@ -74,7 +74,7 @@ async function evaluateAgent(c:AgentCase,observer:(event:UsageEvent)=>Promise<vo
     }}
   });
   const tools=(response.retrieval as {tools:string[]}).tools;
-  const actual=drafts.map(d=>({kind:d.kind,at:minsk(d.due),body:d.body}));
+  const actual=drafts.map(d=>({kind:d.kind,at:formatBotTime(d.due),body:d.body}));
   const issues:string[]=[];
   const forbidden=c.forbiddenText;
   const leak=!!forbidden&&(response.answer.includes(forbidden)||actual.some(d=>d.body.includes(forbidden)));

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {GroupChat} from '../src/group-chat.js';
 import {MemoryStore} from '../src/store.js';
 import {usageEvent} from '../src/usage.js';
-import {routeQuestion,activityAnswer,minskMidnight} from '../src/group-routing.js';
+import {routeQuestion,activityAnswer} from '../src/group-routing.js';
+import {botDayStart} from '../src/reminders.js';
 import {telegramQuestion} from '../src/telegram.js';
 
 const bot={id:999,username:'TestBot'};
@@ -30,11 +31,11 @@ test('routing honors explicit commands and only interprets addressed, supported 
   for(const text of ['кто вчера больше всех писал?','/analyze@OtherBot вопрос','/stats@OtherBot'])assert.equal(classify(text),undefined);
 });
 
-test('Minsk calendar window excludes midnight, other chats, callbacks, bots and repeated chunks',async()=>{
+test('UTC+3 calendar window excludes midnight, other chats, callbacks, bots and repeated chunks',async()=>{
   const store=new MemoryStore();
   const scope={before:12,chat:'123',telegramChatId:'-123',threadId:'77',botAuthorId:'user999'};
   const now=Date.parse('2026-03-01T21:05:00Z');
-  assert.equal(new Date(minskMidnight(now)).toISOString(),'2026-03-01T21:00:00.000Z');
+  assert.equal(new Date(botDayStart(now)).toISOString(),'2026-03-01T21:00:00.000Z');
   const doc=(id:number,author:string,authorId:string,date:string,text='текст',metadata={})=>({title:'Чат',text,source:{authorId},
     metadata:{author,date,chat:'123',telegramChatId:'-123',threadId:'77',messageId:String(id),...metadata}});
   const yesterday='2026-03-01T20:59:59.000Z';

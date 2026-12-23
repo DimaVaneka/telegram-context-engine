@@ -27,7 +27,7 @@ export function traceData(value:unknown,depth=0):unknown{
 export async function traced<T>(name:string,input:unknown,run:()=>Promise<T>):Promise<T>{
  if(!enabled)return run();
  return startActiveObservation(name,async(span:LangfuseSpan)=>{
-  span.update({input:traceData(input),version:'telegram-context-engine-0.1.1'});
+  span.update({input:traceData(input),version:'telegram-context-engine-0.1.2'});
   try{const result=await run();span.update({output:traceData(result)});return result;}
   catch(error){span.update({level:'ERROR',statusMessage:/^[A-Z0-9_]+$/.test((error as Error).message)?(error as Error).message:'OPERATION_FAILED'});throw error;}
  });

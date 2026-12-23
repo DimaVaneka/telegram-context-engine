@@ -1,31 +1,31 @@
-# Параллельная обработка запросов Telegram
+# Concurrent Telegram request processing
 
-При запуске бота с PostgreSQL один poller читает обновления Telegram. Запись пачки в `telegram_bot_inbox` и продвижение Telegram offset проходят одним запросом PostgreSQL. Повторный update ID не создаёт вторую задачу.
+In PostgreSQL mode, a single poller reads Telegram updates. The database inserts each batch into `telegram_bot_inbox` and advances the Telegram offset in the same statement. Repeated update IDs resolve to the existing job.
 
-Два воркера обслуживают обращения к модели, голосовые и загрузки файлов. Отдельный воркер сохраняет обычные реплики и обслуживает быстрые команды и кнопки. Внутри диалога по ключу «группа, тема, автор» новый запрос ждёт завершения предыдущего. Перед запросом к модели также обрабатываются более ранние обычные реплики той же темы. Для захвата задачи используются `FOR UPDATE SKIP LOCKED`, временное владение и токен. Во время вызова Claude транзакция PostgreSQL закрыта.
+Two workers handle model requests, voice input, and file uploads. A separate worker archives ordinary messages and handles quick commands and buttons. A conversation is keyed by group, topic, and author. Each request waits for the previous one in that conversation, and AI jobs wait for earlier ordinary messages in the same topic to be archived. Workers claim jobs using `FOR UPDATE SKIP LOCKED`, a lease, and a claim token. Each database transaction ends before calling Claude.
 
-Если воркер исчез, запись становится доступна после истечения аренды. Устаревший токен не может завершить захваченную другим воркером задачу. Если обращение к модели прервалось в процессе, бот ждёт завершения прежней аренды диалога и сообщает, что запрос был прерван. При успешной генерации готовый ответ сохраняется перед отправкой. Telegram HTTP 429 и провал соединения до отправки допускают повторную доставку из outbox. Неопределённая доставка помечается ошибкой, чтобы исключить повторную отправку. Сбой у провайдера модели возвращается пользователю с сообщением об ошибке.
+A worker can reclaim a job after the previous lease expires. The claim token prevents a stale worker from completing a reclaimed job. When a model call was interrupted, the assistant waits for the previous conversation lease to expire and reports the interruption. Successful replies are saved before delivery. A Telegram HTTP 429 or a confirmed failure before sending allows delivery from the outbox to be retried. An ambiguous delivery is recorded as a failure to avoid duplicate sends. Model-provider failures are reported to the requester.
 
-Для PostgreSQL-режима вместо общего таймера между ответами действует ограничение в два воркера для обращений к модели. В процессе бота одновременно выполняется максимум один разбор через Sonnet. Второй разбор использует базовую модель, если этот слот занят. Это сохраняет последовательную проверку дневного лимита Sonnet в процессе бота. Служебные команды текущего диалога могут ждать более ранний запрос того же автора.
+PostgreSQL mode limits model work to two workers. One request at a time can use the analysis model in a bot process, which serializes its daily budget check. An analysis request can fall back to the base model when the slot is occupied. A quick command in a conversation may wait for an earlier request from the same author.
 
-## Воспроизводимая проверка
+## Reproduce the benchmark
 
-`npm run check:release` проверяет атомарную запись смещения, порядок диалогов, восстановление истёкших аренд и защиту отправки от дублей. Тест использует настоящую PostgreSQL и заглушки внешних API.
+`npm run check:release` covers atomic offset updates, conversation order, lease recovery, and duplicate protection. It uses PostgreSQL and external API stubs.
 
-Для замера с тем же механизмом очереди запустите `npm run eval:serving` с переменной `CHAT_TEST_DATABASE_URL` или `DATABASE_URL`. Скрипт создаёт временную схему и удаляет её при завершении. На 12 синтетических запросах с заглушкой модели он сравнивает один и два воркера при одинаковой нагрузке. В `data/serving-eval-*.json` сохраняются медиана и p95 ожидания и ответа, пик одновременно выполнявшихся вызовов, количество доставленных ответов и нарушения порядка. Заглушка отвечает через 300 мс. Прогон не обращается к Claude или Telegram.
+Run `npm run eval:serving` with `CHAT_TEST_DATABASE_URL` or `DATABASE_URL`. The command creates a temporary schema and drops it when the run finishes. It compares one and two workers on the same 12 synthetic requests with a fixed 300 ms model stub. The JSON report in `data/serving-eval-*.json` records median and p95 queue and response times, peak concurrent model calls, delivered replies, and ordering violations. All Telegram and Claude calls in this benchmark are simulated.
 
-В логах `telegram_inbox` фиксируются ожидание в очереди, время обработки, номер попытки и результат задачи. Текст переписки из обработки очереди в этих логах отсутствует.
+Structured `telegram_inbox` logs include queue wait, processing time, attempt number, and outcome. They omit message text.
 
-## Отчёт по живым запросам
+## Run the serving report
 
 ```bash
 docker compose --profile telegram exec group-bot npm run report:serving
 docker compose --profile telegram exec -T group-bot npm run --silent report:serving -- --hours 168 --json
 ```
 
-Для локального запуска задайте `DATABASE_URL` и выполните `npm run report:serving`. По умолчанию команда берёт задачи AI-очереди за последние 24 часа. `--hours` принимает целое число от 1 до 720. Отчёт читает PostgreSQL, возвращает агрегаты по всем ботам в этой базе и не вызывает внешние API.
+Outside Compose, set `DATABASE_URL` and run `npm run report:serving`. The default window is 24 hours. `--hours` accepts integers from 1 to 720. The command aggregates PostgreSQL data across bots in that database and runs without external API calls.
 
-- Доставку подтверждает статус `sent` в журнале Telegram. Ошибка подготовки ответа может быть доставлена пользователю и учитывается отдельно. Старые доставки попадают в счётчик, а новые содержат отметку времени для замера от приёма до доставки.
-- Для каждого этапа указано число замеров. Ожидание считается до первого захвата задачи. Время подготовки контекста, Claude и отправки складывается внутри одной задачи, включая измеренные повторные попытки. Паузы между попытками отражаются в полном времени доставки. При отсутствии замеров p50 и p95 равны `null`.
-- Цена берётся из журнала обращений к моделям. Поздний повтор отправки использует тот же запрос и не дублирует модельные расходы. В числителе цены на доставленный ответ все учтённые вызовы выбранных задач, включая неудачные, в знаменателе доставленные ответы с хотя бы одним учтённым вызовом. При неизвестной цене хотя бы одного вызова среднее равно `null`. Общая сумма показывает цену тарифицируемой части и сопровождается числом вызовов без цены.
-- Новые замеры и связь с журналом модели начинают собираться после обновления. Исторический расход, фоновое извлечение лора и вызовы веб-приложения в этот отчёт не входят. Текст, ID пользователя, группы и сообщения в выводе отсутствуют.
+- **Delivery** The report counts the outbox state `sent` separately from completion of an inbox job. Users can also receive a message about a generation failure, which the report counts separately. Historical rows with a delivery status count toward delivery totals. Rows with a delivery timestamp contribute to end-to-end timing.
+- **Latency** Each stage reports its sample count. Queue latency runs until the first claim. Context, Claude, and delivery measurements sum measured attempts for a request. Delays between retries contribute to end-to-end delivery. Stages without measurements return `null` percentiles.
+- **Cost** The numerator for cost per delivered model reply includes recorded attempts in the requested interval, including failed attempts. The denominator counts delivered replies with at least one recorded model call. Unknown prices produce a `null` average. The sum of priced calls is shown alongside the number of unpriced calls.
+- **Scope** The report uses attributed request data. It omits background lore extraction, usage that predates request attribution, and chat text and identifiers.

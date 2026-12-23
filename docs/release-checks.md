@@ -1,33 +1,33 @@
-# Проверка перед релизом Telegram Context Engine
+# Release checks
 
-`npm run check:release` собирает отдельный проект Docker Compose и запускает TypeScript, тесты и проверку разметки. Нужен Docker Desktop с Compose. Первый запуск может загружать образы, зависимости и веса локальных моделей поиска.
+`npm run check:release` builds an isolated Docker Compose project, runs TypeScript checks and tests, then validates the evaluation datasets. It requires Docker Compose. The first run downloads images, packages, and local embedding weights.
 
-В тестовой сети работают PostgreSQL с pgvector, Redis и сервис эмбеддингов. Программа использует тестовые базы и заглушки Telegram и Claude. Тесты охватывают права на подтверждение, отмену, отправку после перезапуска, защиту от дублей и команду `/digest` около времени отправки. Скрипт удаляет временные контейнеры и тома после завершения. [Конфигурация Compose](../compose.quality.yaml)
+The test network contains PostgreSQL with pgvector, Redis, and the embedding service. The suite uses test databases and stubs for Telegram and Claude. Integration tests cover confirmation and cancellation, delivery after restart, duplicate protection, and weekly digest scheduling near its cutoff. The script removes its temporary containers and volumes after the run. [Compose configuration](../compose.quality.yaml)
 
-Если локальные образы PostgreSQL и эмбеддингов уже собраны из текущих Dockerfile, их можно указать через `QUALITY_POSTGRES_IMAGE` и `QUALITY_EMBEDDINGS_IMAGE`. Запустятся отдельные контейнеры с тестовыми данными. Runner GitHub собирает образы из проверяемого кода.
+Use `QUALITY_POSTGRES_IMAGE` and `QUALITY_EMBEDDINGS_IMAGE` to reuse local images built from the matching Dockerfiles. The script still starts separate containers with isolated test data. GitHub Actions builds these images from the checked-out source.
 
-Workflow запускает эту же команду на pull request, push в `main` или `master` и при ручном запуске. Для облачного прогона файлы проекта должны находиться в репозитории GitHub с включённым Actions. Результат проверки виден в Actions. [Workflow проекта](../.github/workflows/quality.yml) · [Синтаксис GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+The workflow runs on pull requests, pushes to `main` or `master`, and manual dispatch. [Workflow configuration](../.github/workflows/quality.yml)
 
-## Отдельная проверка модели
+## Live model evaluation
 
-В наборах `eval/release-summary.json` и `eval/release-agent.json` есть 12 диалогов для итогов и 8 сценариев агента. Это вымышленные случаи, добавленные после настройки текущих промптов. Они включают смену времени встречи, отмену, выбор темы и создание черновика по источнику. Для воспроизводимости в сценариях агента время запроса фиксировано на 10 мая 2032 года. Календарь в отчёте относится к учебной группе.
+The synthetic fixtures include 12 summary dialogues in `eval/release-summary.json` and eight agent scenarios in `eval/release-agent.json`. They cover rescheduling, cancellation, topic selection, and drafting from cited evidence. The agent scenarios fix the request clock at May 10, 2032 for reproducibility.
 
-`npm run eval:release` бесплатно проверяет разметку. Следующая команда проверяет её реальными вызовами Claude и пишет отчёт. Используются только учебные сообщения. Черновики создаются в памяти.
+The default `npm run eval:release` validates the fixtures offline. Use the live flag to evaluate them with Claude. The runner uses fictional messages and stores drafts in memory.
 
 ```bash
 node --env-file=.env --import tsx src/eval-release.ts \
   --live --report=data/release-baseline.json
 ```
 
-Разберите расхождения перед использованием отчёта как эталона. В отчёте видны ожидаемые и полученные решения, ошибки, вызовы, токены, медиана и p95 времени, оценка стоимости и пройденные примеры. Если задать рабочий `DATABASE_URL`, вызовы дополнительно запишутся в журнал расходов.
+Review discrepancies before adopting the report as a baseline. Each report shows expected and observed decisions, errors, model calls, tokens, p50, p95, estimated cost, and case outcomes. If `DATABASE_URL` is set, the runner also writes model usage to that ledger.
 
-После изменения модели или кода выполните тот же набор и передайте путь к исходному отчёту.
+After changing the model or code, run the same fixtures with the baseline file.
 
 ```bash
 node --env-file=.env --import tsx src/eval-release.ts \
   --live --baseline=data/release-baseline.json --report=data/release-candidate.json
 ```
 
-При сравнении отчёт отмечает ранее проходившие примеры, которые теперь падают. Также показывает разницу в медиане, p95, количестве вызовов и стоимости. При неизвестном тарифе разница стоимости будет `null`. При неполном прогоне, сбое провайдера, новом расхождении с ранее пройденным сценарием или критической ошибке команда возвращает код 1. Критическими считаются черновик в сценарии без согласованного действия, создание нескольких черновиков и попадание контрольной фразы из соседней темы в ответ. Без эталона любое несовпадение даёт код 1.
+The comparison flags previously passing cases that fail and reports changes in p50, p95, model calls, and estimated cost. Unknown costs produce a `null` delta. An incomplete run, a provider failure, a regression, or a critical error returns exit code 1. Critical errors include multiple drafts, a draft without an agreed action, and a control phrase leaking from another topic. Without a baseline, a mismatch with the expected result returns exit code 1.
 
-Отчёты основаны на малой синтетической выборке. Задержка измерена до составления ответа, доставка в Telegram и очередь в неё не входят. API Claude вызывается только при явном `--live`. GitHub Actions выполняет бесплатную проверку.
+The sample is small and synthetic. Timings cover response preparation through generation. Queueing and Telegram delivery are measured in the [serving benchmark](telegram-serving.md).

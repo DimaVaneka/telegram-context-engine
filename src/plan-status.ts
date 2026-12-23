@@ -1,5 +1,5 @@
 import type {SummaryInput} from './summary.js';
-import {minsk} from './reminders.js';
+import {formatBotTime} from './reminders.js';
 
 type ChangeKind='cancelled'|'rescheduled'|'unclear';
 export type PlanChange={kind:ChangeKind;source:SummaryInput;clock?:string;at?:string;conflictsWith?:SummaryInput};
@@ -49,7 +49,7 @@ export function planDate(source:SummaryInput){
   const at=Date.parse(source.date);
   if(!Number.isFinite(at))return;
   const days=relative[0]==='сегодня'?0:relative[0]==='завтра'?1:2;
-  return minsk(new Date(at+days*86400000)).slice(0,10);
+  return formatBotTime(new Date(at+days*86400000)).slice(0,10);
 }
 
 const confirmed=/договорил|утвердил|утвержд[её]н|согласован|решил[ио]|состоится|встречаемся|начн[её]тся|по плану|запланирован/u;

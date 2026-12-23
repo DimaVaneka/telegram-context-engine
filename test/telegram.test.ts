@@ -10,7 +10,7 @@ import {nextDigestAt} from '../src/reminders.js';
 import {TelegramApi,TelegramError,TelegramNetworkError,TelegramGroupBot,telegramDocument,telegramQuestion,telegramSourceChat,telegramAnswer,telegramUpdateSchema,type TelegramUpdate,type TelegramTransport} from '../src/telegram.js';
 const identity={id:999,username:'KnowledgeTestBot'};
 
-test('weekly digest starts on the nearest future weekday at Minsk time',()=>{
+test('weekly digest starts on the nearest future weekday in UTC+3',()=>{
  assert.equal(nextDigestAt('понедельник 17:30',Date.parse('2026-12-21T14:29:00Z'))?.toISOString(),'2026-12-21T14:30:00.000Z');
  assert.equal(nextDigestAt('понедельник   17:30',Date.parse('2026-12-21T14:30:00Z'))?.toISOString(),'2026-12-28T14:30:00.000Z');
  assert.equal(nextDigestAt('в пятницу в 9:05',Date.parse('2026-12-21T14:30:01Z'))?.toISOString(),'2026-12-25T06:05:00.000Z');
@@ -42,7 +42,7 @@ test('explicit digest command saves one draft and bypasses the model and its coo
  const answers=f.sent.filter(e=>e.method==='sendMessage').map(e=>e.body.text);
  assert.equal(answers.length,3);
  assert.match(answers[1],/Укажи день недели/);
- assert.match(answers[2],/2026-12-28 17:30 \(Минск\)/);
+ assert.match(answers[2],/2026-12-28 17:30 \(UTC\+3\)/);
  assert.match(answers[2],/\/confirm 1234567890/);
  assert.equal(model.mock.callCount(),0);
 });

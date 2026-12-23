@@ -1,5 +1,6 @@
 import type {Store} from './store.js';
 import type {ChatResponse} from './conversations.js';
+import {botDayStart} from './reminders.js';
 import {summarizeUsage} from './usage.js';
 
 export type GroupRequest={question:string;joke:boolean;help?:boolean;voice?:boolean;meme?:boolean;
@@ -61,22 +62,20 @@ export function routeQuestion(request:GroupRequest):Route{
   return {kind:'chat'};
 }
 
-// Calendar boundaries for this group's time zone (Minsk, UTC+03:00).
-const day=86400000,offset=3*3600000;
-export const minskMidnight=(now:number)=>Math.floor((now+offset)/day)*day-offset;
+const day=86400000;
 export type ActivityScope={chat:string;telegramChatId:string;threadId?:string;botAuthorId:string;before:number};
 export type ActivityWindow=ActivityScope&{start:string;end:string};
 export type ActivityRow={name:string;messages:number};
 export const statsHelp='Используй /stats сегодня, /stats вчера, /stats неделя или /stats всё.';
 const label={today:'сегодня',yesterday:'вчера',week:'за последние 7 дней',all:'за всё время'};
 export async function activityAnswer(store:Store,scope:ActivityScope,period:Period,now:number):Promise<ChatResponse>{
-  const today=minskMidnight(now);
+  const today=botDayStart(now);
   const start=period==='all'?0:period==='week'?today-6*day:period==='yesterday'?today-day:today;
   const end=period==='yesterday'?today:now+1000;
   const rows=await store.activity({...scope,start:new Date(start).toISOString(),end:new Date(end).toISOString()});
   const total=rows.reduce((n,r)=>n+r.messages,0);
   const top=rows.slice(0,10).map((row,i)=>(i+1)+'. '+row.name.replace(/\s+/g,' ').slice(0,64)+' — '+row.messages);
-  const answer=['Активность '+label[period]+' · Минск',
+  const answer=['Активность '+label[period]+' · UTC+3',
     'Сохранено сообщений — '+total+' · авторов — '+rows.length,...top,
     'Без команд и ответов бота.'].join('\n');
   return {answer,citations:[],sources:[],retrieval:{method:'activity',period,modelCalled:false},usage:summarizeUsage([])};
@@ -87,6 +86,6 @@ export async function analysisModel(store:Store){
   const limit=Number(process.env.TELEGRAM_ANALYSIS_DAILY_LIMIT??5);
   if(!model||model===process.env.ANTHROPIC_MODEL?.trim()||!Number.isSafeInteger(limit)||limit<1)return {reason:'disabled'};
   // The Telegram poller is single-consumer. Use the durable ledger across restarts.
-  if(await store.modelCallsSince(model,new Date(minskMidnight(Date.now())).toISOString())>=limit)return {reason:'daily_limit'};
+  if(await store.modelCallsSince(model,new Date(botDayStart(Date.now())).toISOString())>=limit)return {reason:'daily_limit'};
   return {model,reason:'analysis'};
 }

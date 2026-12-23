@@ -1,35 +1,35 @@
-# Как проверить пользу команды /summary
+# Decision summaries in Telegram
 
-В разрешённой группе напишите `/summary`. Чтобы ограничить выборку темой, напишите `/summary поездка`. В группе с несколькими ботами можно указать адресата, например `/summary@YourBotUsername поездка`. Ответ всегда текстовый. В режиме PostgreSQL запросы обрабатываются через [очередь бота](telegram-serving.md). Порядок вопросов одного автора сохраняется.
+Run `/summary` in an allowed group. Add a topic with `/summary поездка`, or address the bot explicitly with `/summary@YourBotUsername поездка`. The bot returns text and processes requests through the [Telegram queue](telegram-serving.md) in PostgreSQL mode. Requests from one author keep their order in the conversation.
 
-Допустим, Ира написала «Встречаемся в 12:00», а следом «Поправка, встречаемся в 14:00». Ожидается один пункт со второй цитатой и временем 14:00. Исполнитель не указан. Если встречу затем отменили, бот показывает статус «Отменено» и цитирует сообщение об отмене. Если указано несколько времён и последнее решение неясно, бот показывает «Нужно уточнить».
+For example, someone proposes meeting at noon, then corrects the time to 14:00. The summary should show one item with the correction and a supporting quote. A later cancellation changes the status to cancelled and cites the cancellation. Competing times with no clear resolution prompt a clarification.
 
-## От команды до ответа
+## From command to response
 
-1. Обработчик в `src/telegram.ts` проверяет группу и адресата. Повторная доставка использует сохранённый результат.
-2. Из последних 180 фрагментов в группе или текущей теме форума `src/summary.ts` выбирает до 60 разных сообщений перед командой, суммарно до 16 000 символов текста. Команды, распознанные пересылки и собственные ответы бота исключаются. У длинной реплики может войти только один фрагмент. Старые сообщения за пределами окна, правки и удаления в Telegram могут быть не видны. Тема в аргументе фильтрует результат внутри окна.
-3. Anthropic получает этот контекст в хронологическом порядке. Модель выделяет до пяти итогов со статусом, цитатами и известными деталями. Статусы включают «Действует», «Отменено» и «Нужно уточнить». При пустом контексте вызова нет.
-4. Код проверяет формат, номера сообщений и совпадение цитат с текстом после нормализации пробелов. Имя должно встречаться в цитате или совпадать с автором, срок должен встречаться в цитате. Бот показывает автора, дату сообщения и номер. Для супергруппы строится ссылка. Относительные сроки вроде «завтра» остаются в исходном виде.
-5. Код сопоставляет цитаты с последующими связанными сообщениями. Явная отмена закрывает план. Явный перенос с конкретным временем обновляет его. Противоречащие друг другу подтверждённые времена отмечаются для уточнения. Связь строится в пределах окна по теме, цепочке ответов и коротким последовательным поправкам.
-6. Если проверка не прошла, бот просит сузить тему. Подлинная цитата сама по себе не доказывает правильность трактовки. Перед действием сверяйте контекст, особенно отрицания, шутки и поздние поправки.
+1. The handler in [telegram.ts](../src/telegram.ts) checks the group and whether the bot was addressed. A delivery retry uses the stored answer.
+2. [summary.ts](../src/summary.ts) selects up to 60 distinct preceding messages from the most recent 180 fragments in the group or forum topic, capped at 16,000 characters. It filters commands, recognized forwards, and the bot's own replies. A long message may contribute one fragment. Topic arguments filter within this window. Edits and deletions in Telegram may be unavailable to the archive.
+3. Claude receives messages in chronological order and proposes up to five decisions with statuses, quotes, and known details. Statuses include active, cancelled, and needs clarification. An empty selection returns a local response.
+4. The validator checks the output format, message IDs, and exact quotes after whitespace normalization. A named owner must appear in the evidence or match the quoted author. A deadline must appear in the quote. The response shows the author, date, and message reference. Supergroups get message links, and relative dates such as “tomorrow” retain the original wording.
+5. The bot checks the cited message against later related replies in the same window. A cancellation closes the decision, an explicit reschedule updates it, and conflicting confirmed times require clarification. Relationships are inferred from discussion topics, reply chains, and nearby corrections.
+6. If validation fails, the response asks for a narrower topic. Review quoted context before acting, especially where a message contains a negation, joke, or late correction.
 
-## Оценки в группе
+## Feedback in the group
 
-Под новым итогом автор запроса может нажать «Всё верно» или «Есть ошибка». Для ошибки выбирается категория. Повторная оценка меняет предыдущую. Обработчик привязывает оценку к конкретному доставленному сообщению, группе и автору.
+The requester can mark a delivered summary as correct or report a categorized error. A new vote replaces the previous vote. The handler scopes feedback to the exact delivered message, group, and requester.
 
-`/summary_stats` показывает доставленные и оценённые итоги за последние 30 дней в текущей группе или теме, долю принятых среди оценённых, категории ошибок, медиану подготовки ответа и расход API. Медиана включает поиск и вызов модели. Таблица оценок хранит категорию, идентификаторы для проверки доступа и метрики. Текст ответа уже находится в журнале бота. Оценки и отчёт читаются из PostgreSQL без вызова модели.
+`/summary_stats` shows delivered and rated summaries over 30 days in the current group or topic. It includes the acceptance rate among rated replies, error categories, median preparation time, and estimated API cost. Preparation time includes retrieval and generation. Feedback stores categories, access-control IDs, and metrics. PostgreSQL serves these feedback statistics locally.
 
-## Проверка качества
+## Quality evaluation
 
-- `npm run eval:summary` проверяет разметку без внешних запросов. В `eval/summary.json` каждая реплика содержит автора, текст и необязательный номер родительского сообщения. Эталон хранит номера подтверждающих реплик, точное имя, срок и обязательную часть цитаты. Нумерация с единицы.
-- `npm run eval:summary -- --live --limit=1` делает один платный вызов. Для всех 50 примеров уберите `--limit=1`. Процесс должен иметь переменные `ANTHROPIC_API_KEY` и `ANTHROPIC_MODEL`. Из корня проекта их можно загрузить командой `node --env-file=.env --import tsx src/eval-summary.ts --live --limit=1`. При доступной переменной `DATABASE_URL` вызовы попадают также в журнал расходов.
-- Результаты сохраняются в `data/summary-eval-*.json`. Если запускать внутри контейнера, подключите локальную папку к `/app/data`, чтобы сохранить отчёт. При ошибке провайдера серия останавливается. Код выхода 1 также означает расхождение с эталоном.
-- Проверка считается пройденной, если совпали все пункты без лишних и пропущенных, с теми же номерами, именами, сроками и ключевой частью цитаты. Такой критерий может отклонить допустимую формулировку. Эта оценка сравнивает действующие договорённости. Отдельно видны число отменённых и спорных пунктов, лишние и пропущенные действующие пункты. В отчёте также есть задержка, расход и стоимость одного прошедшего примера. Набор синтетический, в нём короткие диалоги. Для оценки на своей аудитории добавьте отдельные обезличенные примеры, которые не использовались для настройки.
+- Run `npm run eval:summary` to validate the fixture labels offline. [The dataset](../eval/summary.json) records authors, text, optional parent message IDs, supporting message numbers, owners, deadlines, and required quote fragments. Message numbering starts at one.
+- Run `npm run eval:summary -- --live --limit=1` for one model call. Drop `--limit=1` to run all 50 examples. Set `ANTHROPIC_API_KEY` and `ANTHROPIC_MODEL` or run `node --env-file=.env --import tsx src/eval-summary.ts --live --limit=1`. Set `DATABASE_URL` to write the calls to the usage ledger.
+- Reports are saved in `data/summary-eval-*.json`. Mount a local directory at `/app/data` to keep reports from a temporary container. A provider failure stops the run, and mismatches return exit code 1.
+- The rubric matches active items by supporting message numbers, owners, deadlines, and required quote fragments. It separately records cancellations, ambiguous decisions, surplus items, and omissions. Reports include latency, usage, and cost per passing example. This strict rubric can reject a valid paraphrase. Use held-out, anonymized examples to evaluate a different audience.
 
-## Эксперимент с таймером
+## Timed evidence study
 
-Выполните `npm run study:summary`. Команда найдёт последний полный отчёт текущей версии в `data/` или `data/summary-reports/`. Если отчёта текущей версии ещё нет, используется ближайший совместимый. Можно указать файл явно, например `npm run study:summary -- data/summary-eval-XXX.json`. Доступ к модели больше не нужен.
+Run `npm run study:summary`. It selects the latest compatible complete report from `data/` or `data/summary-reports/`. You can pass one explicitly with `npm run study:summary -- data/summary-eval-XXX.json`. This study reuses the saved report.
 
-Участник выбирает номера сообщений, подтверждающих актуальные решения. Например, `1 3` для предложения и согласия или `0`, если решений нет. В половине задач можно принять подсказку нажатием Enter или ввести свой вариант. Для каждой из десяти категорий случайно выбираются два разных примера, по одному на каждый режим. Порядок перемешивается.
+Participants enter the message numbers that support a decision, for example `1 3` for a proposal and its acceptance, or `0` for no decision. In half the cases they can accept a suggestion by pressing Enter or type their own choice. The runner randomly selects two cases from each of ten categories and assigns one to each mode. It shuffles presentation order.
 
-В `data/summary-study-*.json` сохраняются правильность выбора номеров, время человека и доля подсказок, принятых без исправлений. Время с моделью оценивается как время человека плюс задержка из отчёта. Доставка в Telegram в эту оценку не входит. Сравните медианы и число верных ответов. Повторите с несколькими участниками. Этот эксперимент измеряет поиск подтверждений, а для оценки экономии рабочего времени понадобится пилот на реальных обсуждениях.
+Reports in `data/summary-study-*.json` record evidence accuracy, participant time, and the share of suggestions accepted without editing. Assisted time includes the saved model latency plus participant time. The study measures evidence selection. Estimating time saved in a live group requires a separate pilot.
